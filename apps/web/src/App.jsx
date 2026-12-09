@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { supabase } from './lib/supabase'
+import CampusFeed from './pages/CampusFeed'
 import GatekeeperLogin from './pages/GatekeeperLogin'
 
 function App() {
@@ -32,13 +33,17 @@ function App() {
     }
   }, [])
 
+  const homeElement =
+    !authLoading && session ? (
+      <CampusFeed session={session} />
+    ) : (
+      <GatekeeperLogin session={session} authLoading={authLoading} />
+    )
+
   return (
     <BrowserRouter>
       <Routes>
-        <Route
-          path="/"
-          element={<GatekeeperLogin session={session} authLoading={authLoading} />}
-        />
+        <Route path="/" element={homeElement} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

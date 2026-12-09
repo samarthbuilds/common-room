@@ -1,0 +1,204 @@
+import { ArrowBigUp, ExternalLink } from 'lucide-react'
+import {
+  CATEGORY_META,
+  STATUS_META,
+  formatRelativeTime,
+} from './feedConstants'
+
+const URGENCY_LABELS = {
+  low: 'Flexible',
+  normal: 'Today',
+  urgent: 'Urgent',
+}
+
+function getSafeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null
+  try {
+    const parsed = new URL(rawUrl.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.toString()
+      : null
+  } catch {
+    return null
+  }
+}
+
+function PostDetails({ details }) {
+  if (!details || typeof details !== 'object') return null
+
+  const chips = []
+
+  if (details.urgency) {
+    chips.push({
+      key: 'urgency',
+      label: `Urgency: ${URGENCY_LABELS[details.urgency] || details.urgency}`,
+      tone:
+        details.urgency === 'urgent'
+          ? 'border-rose-200 bg-rose-50 text-rose-700'
+          : 'border-amber-200 bg-amber-50 text-amber-800',
+    })
+  }
+  if (details.reward) {
+    chips.push({
+      key: 'reward',
+      label: `Reward: ${details.reward}`,
+      tone: 'border-amber-200 bg-amber-50 text-amber-800',
+    })
+  }
+  if (details.roles_needed) {
+    chips.push({
+      key: 'roles',
+      label: `Roles: ${details.roles_needed}`,
+      tone: 'border-indigo-200 bg-indigo-50 text-indigo-700',
+    })
+  }
+  if (details.subject) {
+    chips.push({
+      key: 'subject',
+      label: details.subject,
+      tone: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    })
+  }
+  if (details.course) {
+    chips.push({
+      key: 'course',
+      label: details.course,
+      tone: 'border-slate-200 bg-slate-100 text-slate-700',
+    })
+  }
+  if (details.topic) {
+    chips.push({
+      key: 'topic',
+      label: `#${details.topic}`,
+      tone: 'border-sky-200 bg-sky-50 text-sky-700',
+    })
+  }
+
+  const skills = Array.isArray(details.skills_needed)
+    ? details.skills_needed.filter(Boolean)
+    : typeof details.skills_needed === 'string'
+      ? details.skills_needed
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : []
+
+  const safeResourceUrl = getSafeExternalUrl(details.resource_url)
+
+  if (chips.length === 0 && skills.length === 0 && !safeResourceUrl) {
+    return null
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      {chips.map((chip) => (
+        <span
+          key={chip.key}
+          className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${chip.tone}`}
+        >
+          {chip.label}
+        </span>
+      ))}
+      {skills.map((skill) => (
+        <span
+          key={`skill-${skill}`}
+          className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-700"
+        >
+          {skill}
+        </span>
+      ))}
+      {safeResourceUrl && (
+        <a
+          href={safeResourceUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100"
+        >
+          Open Notes
+          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+        </a>
+      )}
+    </div>
+  )
+}
+
+export default function PostCard({ post }) {
+  const authorName = post.author?.full_name || 'Campus Member'
+  const authorHandle = post.author?.handle ? `@${post.author.handle}` : ''
+  const initials = authorName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('')
+
+  const category = CATEGORY_META[post.category] || {
+    label: post.category || 'Post',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+  }
+  const status = STATUS_META[post.status] || {
+    label: post.status || 'Open',
+    badgeClass: 'border-slate-200 bg-slate-100 text-slate-700',
+  }
+  const timeLabel = formatRelativeTime(post.created_at)
+
+  return (
+    <article className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition hover:border-slate-300/90 hover:shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div
+            aria-hidden="true"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100"
+          >
+            {initials || 'CR'}
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-slate-900">
+              {authorName}
+            </p>
+            <div className="flex items-center gap-1.5 text-xs text-slate-500">
+              {authorHandle && <span className="truncate">{authorHandle}</span>}
+              {authorHandle && timeLabel && <span aria-hidden="true">&middot;</span>}
+              {timeLabel && <span>{timeLabel}</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${category.badgeClass}`}
+          >
+            {category.label}
+          </span>
+          <span
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${status.badgeClass}`}
+          >
+            {status.label}
+          </span>
+        </div>
+      </div>
+
+      <h2 className="mt-3 text-base font-semibold leading-snug text-slate-900 sm:text-lg">
+        {post.title}
+      </h2>
+
+      {post.body && (
+        <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+          {post.body}
+        </p>
+      )}
+
+      <PostDetails details={post.details} />
+
+      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
+        <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+          <ArrowBigUp className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+          <span>{post.upvotes ?? 0}</span>
+          <span className="font-normal text-slate-500">
+            {(post.upvotes ?? 0) === 1 ? 'upvote' : 'upvotes'}
+          </span>
+        </span>
+      </div>
+    </article>
+  )
+}
