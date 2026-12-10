@@ -16,6 +16,10 @@ import PostSkeleton from '../components/feed/PostSkeleton'
 export default function CampusFeed({ session }) {
   const [profile, setProfile] = useState(null)
   const [posts, setPosts] = useState([])
+  const [userVotes, setUserVotes] = useState({})
+  const [votingPostIds, setVotingPostIds] = useState({})
+  const [voteErrors, setVoteErrors] = useState({})
+  const [commentCounts, setCommentCounts] = useState({})
   const [activeCategory, setActiveCategory] = useState('all')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -54,7 +58,8 @@ export default function CampusFeed({ session }) {
           id,
           full_name,
           handle
-        )
+        ),
+        comments (count)
       `
       )
       .eq('campus_id', profileData.campus_id)
@@ -64,7 +69,37 @@ export default function CampusFeed({ session }) {
       throw new Error(postsError.message)
     }
 
-    return { profileData, postsData: postsData || [] }
+    const normalizedPosts = postsData || []
+    const initialCommentCounts = {}
+    for (const post of normalizedPosts) {
+      const embeddedCount = post.comments?.[0]?.count
+      if (typeof embeddedCount === 'number') {
+        initialCommentCounts[post.id] = embeddedCount
+      }
+    }
+
+    const votesMap = {}
+    if (normalizedPosts.length > 0) {
+      const postIds = normalizedPosts.map((post) => post.id)
+      const { data: votesData, error: votesError } = await supabase
+        .from('votes')
+        .select('target_id, value')
+        .eq('user_id', targetUserId)
+        .in('target_id', postIds)
+
+      if (!votesError && Array.isArray(votesData)) {
+        for (const row of votesData) {
+          votesMap[row.target_id] = row.value
+        }
+      }
+    }
+
+    return {
+      profileData,
+      postsData: normalizedPosts,
+      votesMap,
+      initialCommentCounts,
+    }
   }, [])
 
   useEffect(() => {
@@ -72,10 +107,12 @@ export default function CampusFeed({ session }) {
     let active = true
 
     fetchFeedData(userId)
-      .then(({ profileData, postsData }) => {
+      .then(({ profileData, postsData, votesMap, initialCommentCounts }) => {
         if (!active) return
         setProfile(profileData)
         setPosts(postsData)
+        setUserVotes(votesMap)
+        setCommentCounts(initialCommentCounts)
         setErrorMessage('')
       })
       .catch((error) => {
@@ -106,9 +143,12 @@ export default function CampusFeed({ session }) {
     setErrorMessage('')
 
     try {
-      const { profileData, postsData } = await fetchFeedData(userId)
+      const { profileData, postsData, votesMap, initialCommentCounts } =
+        await fetchFeedData(userId)
       setProfile(profileData)
       setPosts(postsData)
+      setUserVotes(votesMap)
+      setCommentCounts(initialCommentCounts)
     } catch (error) {
       setErrorMessage(
         error?.message || 'Could not load your campus feed. Please try again.'
@@ -144,10 +184,102 @@ export default function CampusFeed({ session }) {
 
   function handlePostCreated(createdPost) {
     setPosts((prev) => [createdPost, ...prev])
+    setCommentCounts((prev) => ({ ...prev, [createdPost.id]: 0 }))
     if (activeCategory !== 'all' && createdPost.category !== activeCategory) {
       setActiveCategory(createdPost.category)
     }
     setComposerOpen(false)
+  }
+
+  const handleCommentCountResolved = useCallback((postId, count) => {
+    setCommentCounts((prev) =>
+      prev[postId] === count ? prev : { ...prev, [postId]: count }
+    )
+  }, [])
+
+  const handleCommentAdded = useCallback((postId) => {
+    setCommentCounts((prev) => ({
+      ...prev,
+      [postId]: (prev[postId] ?? 0) + 1,
+    }))
+  }, [])
+
+  async function handleVote(postId, clickedValue) {
+    if (!userId || votingPostIds[postId]) return
+
+    const previousVote = userVotes[postId] || 0
+    const nextVote = previousVote === clickedValue ? 0 : clickedValue
+    const delta = nextVote - previousVote
+
+    setVotingPostIds((prev) => ({ ...prev, [postId]: true }))
+    setVoteErrors((prev) => ({ ...prev, [postId]: '' }))
+    setUserVotes((prev) => {
+      const next = { ...prev }
+      if (nextVote === 0) {
+        delete next[postId]
+      } else {
+        next[postId] = nextVote
+      }
+      return next
+    })
+    setPosts((prev) =>
+      prev.map((post) =>
+        post.id === postId
+          ? { ...post, upvotes: (post.upvotes ?? 0) + delta }
+          : post
+      )
+    )
+
+    try {
+      let error = null
+      if (nextVote === 0) {
+        ;({ error } = await supabase
+          .from('votes')
+          .delete()
+          .eq('user_id', userId)
+          .eq('target_id', postId))
+      } else {
+        ;({ error } = await supabase.from('votes').upsert(
+          {
+            user_id: userId,
+            target_id: postId,
+            value: nextVote,
+          },
+          { onConflict: 'user_id,target_id' }
+        ))
+      }
+
+      if (error) {
+        throw error
+      }
+    } catch (error) {
+      setUserVotes((prev) => {
+        const next = { ...prev }
+        if (previousVote === 0) {
+          delete next[postId]
+        } else {
+          next[postId] = previousVote
+        }
+        return next
+      })
+      setPosts((prev) =>
+        prev.map((post) =>
+          post.id === postId
+            ? { ...post, upvotes: (post.upvotes ?? 0) - delta }
+            : post
+        )
+      )
+      setVoteErrors((prev) => ({
+        ...prev,
+        [postId]: error?.message || 'Unable to update vote. Please try again.',
+      }))
+    } finally {
+      setVotingPostIds((prev) => {
+        const next = { ...prev }
+        delete next[postId]
+        return next
+      })
+    }
   }
 
   const campusName = profile?.campus?.name || 'Campus Feed'
@@ -307,7 +439,18 @@ export default function CampusFeed({ session }) {
         ) : (
           <div className="space-y-3">
             {filteredPosts.map((post) => (
-              <PostCard key={post.id} post={post} />
+              <PostCard
+                key={post.id}
+                post={post}
+                currentUserId={userId}
+                userVote={userVotes[post.id] || 0}
+                voting={Boolean(votingPostIds[post.id])}
+                voteError={voteErrors[post.id] || ''}
+                commentCount={commentCounts[post.id]}
+                onVote={handleVote}
+                onCommentCountResolved={handleCommentCountResolved}
+                onCommentAdded={handleCommentAdded}
+              />
             ))}
           </div>
         )}

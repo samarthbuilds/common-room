@@ -1,9 +1,16 @@
-import { ArrowBigUp, ExternalLink } from 'lucide-react'
+import { useState } from 'react'
+import {
+  ArrowBigDown,
+  ArrowBigUp,
+  ExternalLink,
+  MessageSquare,
+} from 'lucide-react'
 import {
   CATEGORY_META,
   STATUS_META,
   formatRelativeTime,
 } from './feedConstants'
+import PostComments from './PostComments'
 
 const URGENCY_LABELS = {
   low: 'Flexible',
@@ -122,7 +129,18 @@ function PostDetails({ details }) {
   )
 }
 
-export default function PostCard({ post }) {
+export default function PostCard({
+  post,
+  currentUserId,
+  userVote = 0,
+  voting = false,
+  voteError = '',
+  commentCount,
+  onVote,
+  onCommentCountResolved,
+  onCommentAdded,
+}) {
+  const [commentsOpen, setCommentsOpen] = useState(false)
   const authorName = post.author?.full_name || 'Campus Member'
   const authorHandle = post.author?.handle ? `@${post.author.handle}` : ''
   const initials = authorName
@@ -190,15 +208,94 @@ export default function PostCard({ post }) {
 
       <PostDetails details={post.details} />
 
-      <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-        <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
-          <ArrowBigUp className="h-4 w-4 text-indigo-600" aria-hidden="true" />
-          <span>{post.upvotes ?? 0}</span>
-          <span className="font-normal text-slate-500">
-            {(post.upvotes ?? 0) === 1 ? 'upvote' : 'upvotes'}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+        <div
+          className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5"
+          role="group"
+          aria-label="Vote on post"
+        >
+          <button
+            type="button"
+            onClick={() => onVote?.(post.id, 1)}
+            disabled={voting}
+            aria-label="Upvote post"
+            aria-pressed={userVote === 1}
+            className={`inline-flex items-center justify-center rounded-lg p-1.5 transition disabled:opacity-50 ${
+              userVote === 1
+                ? 'bg-indigo-600 text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-white hover:text-indigo-600'
+            }`}
+          >
+            <ArrowBigUp
+              className={`h-4 w-4 ${userVote === 1 ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          <span
+            className={`min-w-[2rem] px-1.5 text-center text-xs font-semibold tabular-nums ${
+              userVote === 1
+                ? 'text-indigo-700'
+                : userVote === -1
+                  ? 'text-rose-700'
+                  : 'text-slate-700'
+            }`}
+          >
+            {post.upvotes ?? 0}
           </span>
-        </span>
+
+          <button
+            type="button"
+            onClick={() => onVote?.(post.id, -1)}
+            disabled={voting}
+            aria-label="Downvote post"
+            aria-pressed={userVote === -1}
+            className={`inline-flex items-center justify-center rounded-lg p-1.5 transition disabled:opacity-50 ${
+              userVote === -1
+                ? 'bg-rose-600 text-white shadow-2xs'
+                : 'text-slate-600 hover:bg-white hover:text-rose-600'
+            }`}
+          >
+            <ArrowBigDown
+              className={`h-4 w-4 ${userVote === -1 ? 'fill-current' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCommentsOpen((prev) => !prev)}
+          aria-expanded={commentsOpen}
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            commentsOpen
+              ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>
+            {typeof commentCount === 'number'
+              ? `${commentCount} ${commentCount === 1 ? 'Comment' : 'Comments'}`
+              : 'Comments'}
+          </span>
+        </button>
       </div>
+
+      {voteError && (
+        <p role="alert" className="mt-2 text-xs text-rose-600">
+          {voteError}
+        </p>
+      )}
+
+      {commentsOpen && (
+        <PostComments
+          postId={post.id}
+          currentUserId={currentUserId}
+          onCommentCountResolved={onCommentCountResolved}
+          onCommentAdded={onCommentAdded}
+        />
+      )}
     </article>
   )
 }
