@@ -5,12 +5,14 @@ import {
   ExternalLink,
   MessageSquare,
 } from 'lucide-react'
+import KarmaBadges from '../profile/KarmaBadges'
 import {
   CATEGORY_META,
   STATUS_META,
   formatRelativeTime,
 } from './feedConstants'
 import PostComments from './PostComments'
+import PostHandshakes from './PostHandshakes'
 
 const URGENCY_LABELS = {
   low: 'Flexible',
@@ -136,9 +138,14 @@ export default function PostCard({
   voting = false,
   voteError = '',
   commentCount,
+  handshakes = [],
+  busyHandshakeKey = '',
+  handshakeError = '',
   onVote,
   onCommentCountResolved,
   onCommentAdded,
+  onSendHandshake,
+  onUpdateHandshakeState,
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false)
   const authorName = post.author?.full_name || 'Campus Member'
@@ -179,6 +186,13 @@ export default function PostCard({
               {authorHandle && timeLabel && <span aria-hidden="true">&middot;</span>}
               {timeLabel && <span>{timeLabel}</span>}
             </div>
+            <div className="mt-1">
+              <KarmaBadges
+                helperKarma={post.author?.helper_karma ?? 0}
+                builderKarma={post.author?.builder_karma ?? 0}
+                compact
+              />
+            </div>
           </div>
         </div>
 
@@ -207,6 +221,18 @@ export default function PostCard({
       )}
 
       <PostDetails details={post.details} />
+
+      {(post.category === 'favor' || post.category === 'squad') && (
+        <PostHandshakes
+          post={post}
+          currentUserId={currentUserId}
+          handshakes={handshakes}
+          busyActionKey={busyHandshakeKey}
+          errorMessage={handshakeError}
+          onSendHandshake={onSendHandshake}
+          onUpdateHandshakeState={onUpdateHandshakeState}
+        />
+      )}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
         <div

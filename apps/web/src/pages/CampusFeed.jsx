@@ -12,6 +12,7 @@ import { FEED_TABS } from '../components/feed/feedConstants'
 import NewPostModal from '../components/feed/NewPostModal'
 import PostCard from '../components/feed/PostCard'
 import PostSkeleton from '../components/feed/PostSkeleton'
+import KarmaBadges from '../components/profile/KarmaBadges'
 
 export default function CampusFeed({ session }) {
   const [profile, setProfile] = useState(null)
@@ -20,6 +21,9 @@ export default function CampusFeed({ session }) {
   const [votingPostIds, setVotingPostIds] = useState({})
   const [voteErrors, setVoteErrors] = useState({})
   const [commentCounts, setCommentCounts] = useState({})
+  const [handshakesByPost, setHandshakesByPost] = useState({})
+  const [busyHandshakeKeyByPost, setBusyHandshakeKeyByPost] = useState({})
+  const [handshakeErrors, setHandshakeErrors] = useState({})
   const [activeCategory, setActiveCategory] = useState('all')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -32,7 +36,9 @@ export default function CampusFeed({ session }) {
   const fetchFeedData = useCallback(async (targetUserId) => {
     const { data: profileData, error: profileError } = await supabase
       .from('profiles')
-      .select('id, campus_id, full_name, handle, campus:campuses(id, name, slug)')
+      .select(
+        'id, campus_id, full_name, handle, helper_karma, builder_karma, campus:campuses(id, name, slug)'
+      )
       .eq('id', targetUserId)
       .single()
 
@@ -57,7 +63,9 @@ export default function CampusFeed({ session }) {
         author:profiles (
           id,
           full_name,
-          handle
+          handle,
+          helper_karma,
+          builder_karma
         ),
         comments (count)
       `
@@ -94,11 +102,50 @@ export default function CampusFeed({ session }) {
       }
     }
 
+    const groupedHandshakes = {}
+    const handshakePostIds = normalizedPosts
+      .filter((post) => post.category === 'favor' || post.category === 'squad')
+      .map((post) => post.id)
+
+    if (handshakePostIds.length > 0) {
+      const { data: handshakesData, error: handshakesError } = await supabase
+        .from('handshakes')
+        .select(
+          `
+          id,
+          post_id,
+          applicant_id,
+          note,
+          state,
+          created_at,
+          applicant:profiles (
+            id,
+            full_name,
+            handle,
+            helper_karma,
+            builder_karma
+          )
+        `
+        )
+        .in('post_id', handshakePostIds)
+        .order('created_at', { ascending: true })
+
+      if (!handshakesError && Array.isArray(handshakesData)) {
+        for (const row of handshakesData) {
+          if (!groupedHandshakes[row.post_id]) {
+            groupedHandshakes[row.post_id] = []
+          }
+          groupedHandshakes[row.post_id].push(row)
+        }
+      }
+    }
+
     return {
       profileData,
       postsData: normalizedPosts,
       votesMap,
       initialCommentCounts,
+      groupedHandshakes,
     }
   }, [])
 
@@ -107,14 +154,23 @@ export default function CampusFeed({ session }) {
     let active = true
 
     fetchFeedData(userId)
-      .then(({ profileData, postsData, votesMap, initialCommentCounts }) => {
-        if (!active) return
-        setProfile(profileData)
-        setPosts(postsData)
-        setUserVotes(votesMap)
-        setCommentCounts(initialCommentCounts)
-        setErrorMessage('')
-      })
+      .then(
+        ({
+          profileData,
+          postsData,
+          votesMap,
+          initialCommentCounts,
+          groupedHandshakes,
+        }) => {
+          if (!active) return
+          setProfile(profileData)
+          setPosts(postsData)
+          setUserVotes(votesMap)
+          setCommentCounts(initialCommentCounts)
+          setHandshakesByPost(groupedHandshakes)
+          setErrorMessage('')
+        }
+      )
       .catch((error) => {
         if (!active) return
         setErrorMessage(
@@ -143,12 +199,18 @@ export default function CampusFeed({ session }) {
     setErrorMessage('')
 
     try {
-      const { profileData, postsData, votesMap, initialCommentCounts } =
-        await fetchFeedData(userId)
+      const {
+        profileData,
+        postsData,
+        votesMap,
+        initialCommentCounts,
+        groupedHandshakes,
+      } = await fetchFeedData(userId)
       setProfile(profileData)
       setPosts(postsData)
       setUserVotes(votesMap)
       setCommentCounts(initialCommentCounts)
+      setHandshakesByPost(groupedHandshakes)
     } catch (error) {
       setErrorMessage(
         error?.message || 'Could not load your campus feed. Please try again.'
@@ -282,6 +344,217 @@ export default function CampusFeed({ session }) {
     }
   }
 
+  async function handleSendHandshake(postId, rawNote = '') {
+    if (!userId || busyHandshakeKeyByPost[postId]) return false
+
+    const trimmedNote = rawNote.trim()
+    setBusyHandshakeKeyByPost((prev) => ({
+      ...prev,
+      [postId]: `send:${postId}`,
+    }))
+    setHandshakeErrors((prev) => ({ ...prev, [postId]: '' }))
+
+    try {
+      const { data, error } = await supabase
+        .from('handshakes')
+        .insert({
+          post_id: postId,
+          applicant_id: userId,
+          note: trimmedNote || null,
+          state: 'pending',
+        })
+        .select(
+          `
+          id,
+          post_id,
+          applicant_id,
+          note,
+          state,
+          created_at,
+          applicant:profiles (
+            id,
+            full_name,
+            handle,
+            helper_karma,
+            builder_karma
+          )
+        `
+        )
+        .single()
+
+      if (error) {
+        setHandshakeErrors((prev) => ({ ...prev, [postId]: error.message }))
+        return false
+      }
+
+      setHandshakesByPost((prev) => ({
+        ...prev,
+        [postId]: [...(prev[postId] || []), data],
+      }))
+      return true
+    } catch {
+      setHandshakeErrors((prev) => ({
+        ...prev,
+        [postId]: 'Unable to send handshake right now. Please try again.',
+      }))
+      return false
+    } finally {
+      setBusyHandshakeKeyByPost((prev) => {
+        const next = { ...prev }
+        delete next[postId]
+        return next
+      })
+    }
+  }
+
+  async function handleUpdateHandshakeState(post, handshake, nextState) {
+    if (!userId || busyHandshakeKeyByPost[post.id]) return
+
+    setBusyHandshakeKeyByPost((prev) => ({
+      ...prev,
+      [post.id]: `update:${handshake.id}`,
+    }))
+    setHandshakeErrors((prev) => ({ ...prev, [post.id]: '' }))
+
+    try {
+      const { error: handshakeError } = await supabase
+        .from('handshakes')
+        .update({ state: nextState })
+        .eq('id', handshake.id)
+
+      if (handshakeError) {
+        setHandshakeErrors((prev) => ({
+          ...prev,
+          [post.id]: handshakeError.message,
+        }))
+        return
+      }
+
+      setHandshakesByPost((prev) => ({
+        ...prev,
+        [post.id]: (prev[post.id] || []).map((item) =>
+          item.id === handshake.id ? { ...item, state: nextState } : item
+        ),
+      }))
+
+      if (nextState === 'accepted' && post.status !== 'matched') {
+        const { error: postStatusError } = await supabase
+          .from('posts')
+          .update({ status: 'matched' })
+          .eq('id', post.id)
+
+        if (postStatusError) {
+          setHandshakeErrors((prev) => ({
+            ...prev,
+            [post.id]: `Handshake accepted, but post status update failed: ${postStatusError.message}`,
+          }))
+        } else {
+          setPosts((prev) =>
+            prev.map((item) =>
+              item.id === post.id ? { ...item, status: 'matched' } : item
+            )
+          )
+        }
+      }
+
+      if (nextState === 'completed') {
+        const { error: resolveError } = await supabase
+          .from('posts')
+          .update({ status: 'resolved' })
+          .eq('id', post.id)
+
+        if (resolveError) {
+          setHandshakeErrors((prev) => ({
+            ...prev,
+            [post.id]: `Handshake marked completed, but post status update failed: ${resolveError.message}`,
+          }))
+        } else {
+          setPosts((prev) =>
+            prev.map((item) =>
+              item.id === post.id ? { ...item, status: 'resolved' } : item
+            )
+          )
+        }
+
+        const karmaField =
+          post.category === 'favor' ? 'helper_karma' : 'builder_karma'
+        const { data: applicantProfile, error: applicantReadError } =
+          await supabase
+            .from('profiles')
+            .select(`id, ${karmaField}`)
+            .eq('id', handshake.applicant_id)
+            .single()
+
+        const baseKarma =
+          !applicantReadError && typeof applicantProfile?.[karmaField] === 'number'
+            ? applicantProfile[karmaField]
+            : handshake.applicant?.[karmaField] ?? 0
+        const nextKarma = baseKarma + 1
+
+        const { error: karmaError } = await supabase
+          .from('profiles')
+          .update({ [karmaField]: nextKarma })
+          .eq('id', handshake.applicant_id)
+
+        if (karmaError) {
+          setHandshakeErrors((prev) => ({
+            ...prev,
+            [post.id]: `Handshake completed, but karma update failed: ${karmaError.message}`,
+          }))
+        } else {
+          setHandshakesByPost((prev) => {
+            const nextMap = {}
+            for (const [key, list] of Object.entries(prev)) {
+              nextMap[key] = list.map((item) =>
+                item.applicant_id === handshake.applicant_id && item.applicant
+                  ? {
+                      ...item,
+                      applicant: {
+                        ...item.applicant,
+                        [karmaField]: nextKarma,
+                      },
+                    }
+                  : item
+              )
+            }
+            return nextMap
+          })
+
+          setPosts((prev) =>
+            prev.map((item) =>
+              item.author_id === handshake.applicant_id && item.author
+                ? {
+                    ...item,
+                    author: {
+                      ...item.author,
+                      [karmaField]: nextKarma,
+                    },
+                  }
+                : item
+            )
+          )
+
+          if (handshake.applicant_id === userId) {
+            setProfile((prev) =>
+              prev ? { ...prev, [karmaField]: nextKarma } : prev
+            )
+          }
+        }
+      }
+    } catch {
+      setHandshakeErrors((prev) => ({
+        ...prev,
+        [post.id]: 'Unable to update handshake right now. Please try again.',
+      }))
+    } finally {
+      setBusyHandshakeKeyByPost((prev) => {
+        const next = { ...prev }
+        delete next[post.id]
+        return next
+      })
+    }
+  }
+
   const campusName = profile?.campus?.name || 'Campus Feed'
 
   return (
@@ -344,6 +617,18 @@ export default function CampusFeed({ session }) {
             <p className="mt-0.5 text-sm text-slate-600">
               Favors, hackathon squads, shared notes, and campus discussions.
             </p>
+            {profile && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-500">
+                  Your Karma:
+                </span>
+                <KarmaBadges
+                  helperKarma={profile.helper_karma ?? 0}
+                  builderKarma={profile.builder_karma ?? 0}
+                  compact
+                />
+              </div>
+            )}
           </div>
 
           <button
@@ -447,9 +732,14 @@ export default function CampusFeed({ session }) {
                 voting={Boolean(votingPostIds[post.id])}
                 voteError={voteErrors[post.id] || ''}
                 commentCount={commentCounts[post.id]}
+                handshakes={handshakesByPost[post.id] || []}
+                busyHandshakeKey={busyHandshakeKeyByPost[post.id] || ''}
+                handshakeError={handshakeErrors[post.id] || ''}
                 onVote={handleVote}
                 onCommentCountResolved={handleCommentCountResolved}
                 onCommentAdded={handleCommentAdded}
+                onSendHandshake={handleSendHandshake}
+                onUpdateHandshakeState={handleUpdateHandshakeState}
               />
             ))}
           </div>

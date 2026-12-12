@@ -147,7 +147,9 @@ export default function NewPostModal({
           author:profiles (
             id,
             full_name,
-            handle
+            handle,
+            helper_karma,
+            builder_karma
           )
         `
         )
