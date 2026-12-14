@@ -59,3 +59,15 @@ export function formatRelativeTime(isoDate) {
     day: 'numeric',
   })
 }
+
+export function getSafeExternalUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null
+  try {
+    const parsed = new URL(rawUrl.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.toString()
+      : null
+  } catch {
+    return null
+  }
+}

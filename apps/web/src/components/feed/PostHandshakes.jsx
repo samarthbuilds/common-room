@@ -2,13 +2,17 @@ import { useState } from 'react'
 import {
   Check,
   CheckCircle2,
+  ExternalLink,
+  GitBranch,
   Handshake,
   Loader2,
+  Lock,
+  MessageCircle,
   Send,
   X,
 } from 'lucide-react'
 import KarmaBadges from '../profile/KarmaBadges'
-import { formatRelativeTime } from './feedConstants'
+import { formatRelativeTime, getSafeExternalUrl } from './feedConstants'
 
 const HANDSHAKE_STATE_META = {
   pending: {
@@ -29,6 +33,43 @@ const HANDSHAKE_STATE_META = {
   },
 }
 
+function AcceptedContactReveal({ person, title }) {
+  const contactHandle = person?.contact_handle?.trim()
+  const safeGithubUrl = getSafeExternalUrl(person?.github_url)
+
+  return (
+    <div className="mt-2.5 rounded-lg border border-emerald-200/80 bg-emerald-50/70 p-2.5 text-xs">
+      <p className="font-semibold text-emerald-900">{title}</p>
+      {contactHandle || safeGithubUrl ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-slate-700">
+          {contactHandle && (
+            <span className="inline-flex items-center gap-1.5">
+              <MessageCircle className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <span className="font-medium text-slate-900">{contactHandle}</span>
+            </span>
+          )}
+          {safeGithubUrl && (
+            <a
+              href={safeGithubUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline"
+            >
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{safeGithubUrl.replace(/^https?:\/\//, '')}</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
+        </div>
+      ) : (
+        <p className="mt-1 text-emerald-800/80">
+          Handshake accepted, though this member has not added a contact handle or GitHub URL yet.
+        </p>
+      )}
+    </div>
+  )
+}
+
 export default function PostHandshakes({
   post,
   currentUserId,
@@ -37,6 +78,7 @@ export default function PostHandshakes({
   errorMessage = '',
   onSendHandshake,
   onUpdateHandshakeState,
+  onViewProfile,
 }) {
   const [noteOpen, setNoteOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -85,6 +127,23 @@ export default function PostHandshakes({
               <p className="text-xs leading-relaxed text-slate-600">
                 &ldquo;{myHandshake.note}&rdquo;
               </p>
+            )}
+
+            {myHandshake.state === 'pending' && (
+              <p className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                <Lock className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  Author contact handle &amp; GitHub unlock once accepted.
+                </span>
+              </p>
+            )}
+
+            {(myHandshake.state === 'accepted' ||
+              myHandshake.state === 'completed') && (
+              <AcceptedContactReveal
+                person={post.author}
+                title="Author Contact Unlocked"
+              />
             )}
 
             {myHandshake.state === 'completed' && (
@@ -214,11 +273,31 @@ export default function PostHandshakes({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-semibold text-slate-900">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onViewProfile?.(
+                            handshake.applicant_id,
+                            handshake.applicant
+                          )
+                        }
+                        className="font-semibold text-slate-900 transition hover:text-indigo-600"
+                      >
                         {applicantName}
-                      </span>
+                      </button>
                       {applicantHandle && (
-                        <span className="text-slate-500">{applicantHandle}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onViewProfile?.(
+                              handshake.applicant_id,
+                              handshake.applicant
+                            )
+                          }
+                          className="text-slate-500 transition hover:text-indigo-600"
+                        >
+                          {applicantHandle}
+                        </button>
                       )}
                       {timeLabel && (
                         <>
@@ -252,37 +331,51 @@ export default function PostHandshakes({
                 )}
 
                 {handshake.state === 'pending' && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() =>
-                        onUpdateHandshakeState?.(post, handshake, 'accepted')
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                    >
-                      {isUpdating ? (
-                        <Loader2
-                          className="h-3.5 w-3.5 animate-spin"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>Accept</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isUpdating}
-                      onClick={() =>
-                        onUpdateHandshakeState?.(post, handshake, 'declined')
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Decline</span>
-                    </button>
+                  <div className="mt-2.5 space-y-2">
+                    <p className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                      <span>Accept to reveal contact handle &amp; GitHub</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() =>
+                          onUpdateHandshakeState?.(post, handshake, 'accepted')
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {isUpdating ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        <span>Accept</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() =>
+                          onUpdateHandshakeState?.(post, handshake, 'declined')
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Decline</span>
+                      </button>
+                    </div>
                   </div>
+                )}
+
+                {(handshake.state === 'accepted' ||
+                  handshake.state === 'completed') && (
+                  <AcceptedContactReveal
+                    person={handshake.applicant}
+                    title="Applicant Contact Unlocked"
+                  />
                 )}
 
                 {handshake.state === 'accepted' && (

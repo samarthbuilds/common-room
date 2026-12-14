@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   GraduationCap,
   Inbox,
@@ -6,6 +6,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  User,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { FEED_TABS } from '../components/feed/feedConstants'
@@ -13,6 +14,12 @@ import NewPostModal from '../components/feed/NewPostModal'
 import PostCard from '../components/feed/PostCard'
 import PostSkeleton from '../components/feed/PostSkeleton'
 import KarmaBadges from '../components/profile/KarmaBadges'
+import ProfileModal, {
+  PROFILE_SELECT_FIELDS,
+} from '../components/profile/ProfileModal'
+
+const EMBEDDED_PROFILE_FIELDS =
+  'id, full_name, handle, branch, grad_year, helper_karma, builder_karma, skills, github_url, contact_handle'
 
 export default function CampusFeed({ session }) {
   const [profile, setProfile] = useState(null)
@@ -30,15 +37,24 @@ export default function CampusFeed({ session }) {
   const [errorMessage, setErrorMessage] = useState('')
   const [signingOut, setSigningOut] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [profileModalTarget, setProfileModalTarget] = useState(null)
+  const [realtimeCommentsByPost, setRealtimeCommentsByPost] = useState({})
+  const [realtimeNewPostIds, setRealtimeNewPostIds] = useState({})
+  const [realtimeConnected, setRealtimeConnected] = useState(false)
+
+  const postsRef = useRef([])
+  const knownCommentIdsRef = useRef(new Set())
 
   const userId = session?.user?.id
+
+  useEffect(() => {
+    postsRef.current = posts
+  }, [posts])
 
   const fetchFeedData = useCallback(async (targetUserId) => {
     const { data: profileData, error: profileError } = await supabase
       .from('profiles')
-      .select(
-        'id, campus_id, full_name, handle, helper_karma, builder_karma, campus:campuses(id, name, slug)'
-      )
+      .select(PROFILE_SELECT_FIELDS)
       .eq('id', targetUserId)
       .single()
 
@@ -61,11 +77,7 @@ export default function CampusFeed({ session }) {
         details,
         created_at,
         author:profiles (
-          id,
-          full_name,
-          handle,
-          helper_karma,
-          builder_karma
+          ${EMBEDDED_PROFILE_FIELDS}
         ),
         comments (count)
       `
@@ -119,11 +131,7 @@ export default function CampusFeed({ session }) {
           state,
           created_at,
           applicant:profiles (
-            id,
-            full_name,
-            handle,
-            helper_karma,
-            builder_karma
+            ${EMBEDDED_PROFILE_FIELDS}
           )
         `
         )
@@ -211,6 +219,8 @@ export default function CampusFeed({ session }) {
       setUserVotes(votesMap)
       setCommentCounts(initialCommentCounts)
       setHandshakesByPost(groupedHandshakes)
+      setRealtimeCommentsByPost({})
+      knownCommentIdsRef.current = new Set()
     } catch (error) {
       setErrorMessage(
         error?.message || 'Could not load your campus feed. Please try again.'
@@ -220,6 +230,238 @@ export default function CampusFeed({ session }) {
       setRefreshing(false)
     }
   }
+
+  const campusId = profile?.campus_id
+
+  useEffect(() => {
+    if (!campusId) return
+    let active = true
+
+    const channel = supabase
+      .channel(`campus-feed-${campusId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'posts',
+          filter: `campus_id=eq.${campusId}`,
+        },
+        async (payload) => {
+          if (!active) return
+
+          if (payload.eventType === 'INSERT' && payload.new?.id) {
+            const newPostId = payload.new.id
+            if (postsRef.current.some((item) => item.id === newPostId)) {
+              return
+            }
+
+            const { data: hydratedPost } = await supabase
+              .from('posts')
+              .select(
+                `
+                id,
+                campus_id,
+                author_id,
+                category,
+                title,
+                body,
+                upvotes,
+                status,
+                details,
+                created_at,
+                author:profiles (
+                  ${EMBEDDED_PROFILE_FIELDS}
+                ),
+                comments (count)
+              `
+              )
+              .eq('id', newPostId)
+              .single()
+
+            if (!active || !hydratedPost) return
+
+            setPosts((prev) =>
+              prev.some((item) => item.id === hydratedPost.id)
+                ? prev
+                : [hydratedPost, ...prev]
+            )
+            const embeddedCount = hydratedPost.comments?.[0]?.count
+            setCommentCounts((prev) =>
+              typeof prev[hydratedPost.id] === 'number'
+                ? prev
+                : {
+                    ...prev,
+                    [hydratedPost.id]:
+                      typeof embeddedCount === 'number' ? embeddedCount : 0,
+                  }
+            )
+            setRealtimeNewPostIds((prev) => ({
+              ...prev,
+              [hydratedPost.id]: true,
+            }))
+            window.setTimeout(() => {
+              if (!active) return
+              setRealtimeNewPostIds((prev) => {
+                if (!prev[hydratedPost.id]) return prev
+                const next = { ...prev }
+                delete next[hydratedPost.id]
+                return next
+              })
+            }, 3000)
+          } else if (payload.eventType === 'UPDATE' && payload.new?.id) {
+            const updatedRow = payload.new
+            setPosts((prev) =>
+              prev.map((item) =>
+                item.id === updatedRow.id
+                  ? {
+                      ...item,
+                      category: updatedRow.category ?? item.category,
+                      title: updatedRow.title ?? item.title,
+                      body: updatedRow.body ?? item.body,
+                      upvotes: updatedRow.upvotes ?? item.upvotes,
+                      status: updatedRow.status ?? item.status,
+                      details: updatedRow.details ?? item.details,
+                    }
+                  : item
+              )
+            )
+          } else if (payload.eventType === 'DELETE' && payload.old?.id) {
+            const deletedId = payload.old.id
+            setPosts((prev) => prev.filter((item) => item.id !== deletedId))
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'comments',
+        },
+        async (payload) => {
+          if (!active) return
+
+          if (payload.eventType === 'INSERT' && payload.new?.id) {
+            const incoming = payload.new
+            const targetPostId = incoming.post_id
+            if (
+              !targetPostId ||
+              !postsRef.current.some((item) => item.id === targetPostId)
+            ) {
+              return
+            }
+            if (knownCommentIdsRef.current.has(incoming.id)) {
+              return
+            }
+
+            knownCommentIdsRef.current.add(incoming.id)
+            setCommentCounts((prev) => ({
+              ...prev,
+              [targetPostId]: (prev[targetPostId] ?? 0) + 1,
+            }))
+
+            const { data: hydratedComment } = await supabase
+              .from('comments')
+              .select(
+                `
+                id,
+                post_id,
+                author_id,
+                parent_id,
+                body,
+                upvotes,
+                created_at,
+                author:profiles (
+                  id,
+                  full_name,
+                  handle
+                )
+              `
+              )
+              .eq('id', incoming.id)
+              .single()
+
+            if (!active) return
+
+            const commentRecord = hydratedComment
+              ? { ...hydratedComment, __isRealtime: true }
+              : { ...incoming, __isRealtime: true }
+
+            setRealtimeCommentsByPost((prev) => {
+              const existing = prev[targetPostId] || []
+              if (existing.some((item) => item.id === commentRecord.id)) {
+                return prev
+              }
+              return {
+                ...prev,
+                [targetPostId]: [...existing, commentRecord],
+              }
+            })
+          } else if (payload.eventType === 'DELETE' && payload.old?.id) {
+            const deletedComment = payload.old
+            const targetPostId = deletedComment.post_id
+            const wasKnown = knownCommentIdsRef.current.delete(deletedComment.id)
+
+            if (targetPostId) {
+              if (wasKnown) {
+                setCommentCounts((prev) => ({
+                  ...prev,
+                  [targetPostId]: Math.max(0, (prev[targetPostId] ?? 1) - 1),
+                }))
+              }
+              setRealtimeCommentsByPost((prev) => ({
+                ...prev,
+                [targetPostId]: [
+                  ...(prev[targetPostId] || []).filter(
+                    (item) => item.id !== deletedComment.id
+                  ),
+                  { id: deletedComment.id, __deleted: true },
+                ],
+              }))
+            }
+          }
+        }
+      )
+      .subscribe((status) => {
+        if (active) {
+          setRealtimeConnected(status === 'SUBSCRIBED')
+        }
+      })
+
+    return () => {
+      active = false
+      setRealtimeConnected(false)
+      supabase.removeChannel(channel)
+    }
+  }, [campusId])
+
+  const acceptedPeerIds = useMemo(() => {
+    const accepted = new Set()
+    if (!userId) return accepted
+
+    const postsById = new Map()
+    for (const post of posts) {
+      postsById.set(post.id, post)
+    }
+
+    for (const [postId, list] of Object.entries(handshakesByPost)) {
+      const post = postsById.get(postId)
+      if (!post) continue
+
+      for (const handshake of list) {
+        if (handshake.state === 'accepted' || handshake.state === 'completed') {
+          if (post.author_id === userId && handshake.applicant_id) {
+            accepted.add(handshake.applicant_id)
+          } else if (handshake.applicant_id === userId && post.author_id) {
+            accepted.add(post.author_id)
+          }
+        }
+      }
+    }
+
+    return accepted
+  }, [posts, handshakesByPost, userId])
 
   const filteredPosts = useMemo(() => {
     if (activeCategory === 'all') return posts
@@ -245,25 +487,98 @@ export default function CampusFeed({ session }) {
   }
 
   function handlePostCreated(createdPost) {
-    setPosts((prev) => [createdPost, ...prev])
-    setCommentCounts((prev) => ({ ...prev, [createdPost.id]: 0 }))
+    setPosts((prev) =>
+      prev.some((item) => item.id === createdPost.id)
+        ? prev
+        : [createdPost, ...prev]
+    )
+    setCommentCounts((prev) =>
+      typeof prev[createdPost.id] === 'number'
+        ? prev
+        : { ...prev, [createdPost.id]: 0 }
+    )
     if (activeCategory !== 'all' && createdPost.category !== activeCategory) {
       setActiveCategory(createdPost.category)
     }
     setComposerOpen(false)
   }
 
-  const handleCommentCountResolved = useCallback((postId, count) => {
+  const handleCommentCountResolved = useCallback((postId, count, commentIds) => {
+    if (Array.isArray(commentIds)) {
+      for (const id of commentIds) {
+        if (id) knownCommentIdsRef.current.add(id)
+      }
+    }
     setCommentCounts((prev) =>
       prev[postId] === count ? prev : { ...prev, [postId]: count }
     )
   }, [])
 
-  const handleCommentAdded = useCallback((postId) => {
+  const handleCommentAdded = useCallback((postId, commentId) => {
+    if (commentId) {
+      knownCommentIdsRef.current.add(commentId)
+    }
     setCommentCounts((prev) => ({
       ...prev,
       [postId]: (prev[postId] ?? 0) + 1,
     }))
+  }, [])
+
+  const handleViewProfile = useCallback((targetUserId, initialProfile = null) => {
+    if (!targetUserId) return
+    setProfileModalTarget({
+      userId: targetUserId,
+      initialProfile,
+    })
+  }, [])
+
+  const handleProfileUpdated = useCallback((updatedProfile) => {
+    if (!updatedProfile?.id) return
+    setProfile((prev) =>
+      prev?.id === updatedProfile.id ? { ...prev, ...updatedProfile } : prev
+    )
+    setPosts((prev) =>
+      prev.map((item) =>
+        item.author_id === updatedProfile.id && item.author
+          ? {
+              ...item,
+              author: {
+                ...item.author,
+                full_name: updatedProfile.full_name,
+                handle: updatedProfile.handle,
+                branch: updatedProfile.branch,
+                grad_year: updatedProfile.grad_year,
+                skills: updatedProfile.skills,
+                github_url: updatedProfile.github_url,
+                contact_handle: updatedProfile.contact_handle,
+              },
+            }
+          : item
+      )
+    )
+    setHandshakesByPost((prev) => {
+      const nextMap = {}
+      for (const [key, list] of Object.entries(prev)) {
+        nextMap[key] = list.map((item) =>
+          item.applicant_id === updatedProfile.id && item.applicant
+            ? {
+                ...item,
+                applicant: {
+                  ...item.applicant,
+                  full_name: updatedProfile.full_name,
+                  handle: updatedProfile.handle,
+                  branch: updatedProfile.branch,
+                  grad_year: updatedProfile.grad_year,
+                  skills: updatedProfile.skills,
+                  github_url: updatedProfile.github_url,
+                  contact_handle: updatedProfile.contact_handle,
+                },
+              }
+            : item
+        )
+      }
+      return nextMap
+    })
   }, [])
 
   async function handleVote(postId, clickedValue) {
@@ -372,11 +687,7 @@ export default function CampusFeed({ session }) {
           state,
           created_at,
           applicant:profiles (
-            id,
-            full_name,
-            handle,
-            helper_karma,
-            builder_karma
+            ${EMBEDDED_PROFILE_FIELDS}
           )
         `
         )
@@ -575,15 +886,30 @@ export default function CampusFeed({ session }) {
                   {campusName}
                 </span>
               </div>
-              <p className="truncate text-xs text-slate-500">
+              <button
+                type="button"
+                onClick={() => handleViewProfile(userId, profile)}
+                className="block truncate text-left text-xs text-slate-500 transition hover:text-indigo-600"
+              >
                 {profile?.handle
                   ? `@${profile.handle}`
                   : session?.user?.email || campusName}
-              </p>
+              </button>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleViewProfile(userId, profile)}
+              disabled={loading || !profile}
+              aria-label="Open your profile"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 sm:px-3 sm:text-sm"
+            >
+              <User className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Profile</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setComposerOpen(true)}
@@ -631,18 +957,29 @@ export default function CampusFeed({ session }) {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleReload({ silent: true })}
-            disabled={loading || refreshing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            {realtimeConnected && (
+              <span
+                title="Subscribed to live campus posts and comments"
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Live
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => handleReload({ silent: true })}
+              disabled={loading || refreshing}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Refresh
+            </button>
+          </div>
         </div>
 
         <nav
@@ -732,6 +1069,8 @@ export default function CampusFeed({ session }) {
                 voting={Boolean(votingPostIds[post.id])}
                 voteError={voteErrors[post.id] || ''}
                 commentCount={commentCounts[post.id]}
+                realtimeComments={realtimeCommentsByPost[post.id] || []}
+                isRealtimeNew={Boolean(realtimeNewPostIds[post.id])}
                 handshakes={handshakesByPost[post.id] || []}
                 busyHandshakeKey={busyHandshakeKeyByPost[post.id] || ''}
                 handshakeError={handshakeErrors[post.id] || ''}
@@ -740,6 +1079,7 @@ export default function CampusFeed({ session }) {
                 onCommentAdded={handleCommentAdded}
                 onSendHandshake={handleSendHandshake}
                 onUpdateHandshakeState={handleUpdateHandshakeState}
+                onViewProfile={handleViewProfile}
               />
             ))}
           </div>
@@ -753,6 +1093,18 @@ export default function CampusFeed({ session }) {
           initialCategory={activeCategory}
           onClose={() => setComposerOpen(false)}
           onCreated={handlePostCreated}
+        />
+      )}
+
+      {profileModalTarget && (
+        <ProfileModal
+          key={profileModalTarget.userId}
+          profileId={profileModalTarget.userId}
+          currentUserId={userId}
+          initialProfile={profileModalTarget.initialProfile}
+          isAcceptedPeer={acceptedPeerIds.has(profileModalTarget.userId)}
+          onClose={() => setProfileModalTarget(null)}
+          onProfileUpdated={handleProfileUpdated}
         />
       )}
     </div>

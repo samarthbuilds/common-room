@@ -148,8 +148,13 @@ export default function NewPostModal({
             id,
             full_name,
             handle,
+            branch,
+            grad_year,
             helper_karma,
-            builder_karma
+            builder_karma,
+            skills,
+            github_url,
+            contact_handle
           )
         `
         )

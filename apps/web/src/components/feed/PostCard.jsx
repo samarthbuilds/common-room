@@ -10,6 +10,7 @@ import {
   CATEGORY_META,
   STATUS_META,
   formatRelativeTime,
+  getSafeExternalUrl,
 } from './feedConstants'
 import PostComments from './PostComments'
 import PostHandshakes from './PostHandshakes'
@@ -18,18 +19,6 @@ const URGENCY_LABELS = {
   low: 'Flexible',
   normal: 'Today',
   urgent: 'Urgent',
-}
-
-function getSafeExternalUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null
-  try {
-    const parsed = new URL(rawUrl.trim())
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      ? parsed.toString()
-      : null
-  } catch {
-    return null
-  }
 }
 
 function PostDetails({ details }) {
@@ -138,6 +127,8 @@ export default function PostCard({
   voting = false,
   voteError = '',
   commentCount,
+  realtimeComments = [],
+  isRealtimeNew = false,
   handshakes = [],
   busyHandshakeKey = '',
   handshakeError = '',
@@ -146,6 +137,7 @@ export default function PostCard({
   onCommentAdded,
   onSendHandshake,
   onUpdateHandshakeState,
+  onViewProfile,
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false)
   const authorName = post.author?.full_name || 'Campus Member'
@@ -168,21 +160,41 @@ export default function PostCard({
   const timeLabel = formatRelativeTime(post.created_at)
 
   return (
-    <article className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs transition hover:border-slate-300/90 hover:shadow-sm sm:p-5">
+    <article
+      className={`rounded-2xl border bg-white p-4 shadow-xs transition hover:border-slate-300/90 hover:shadow-sm sm:p-5 ${
+        isRealtimeNew
+          ? 'animate-feed-enter border-indigo-200 ring-2 ring-indigo-500/10'
+          : 'border-slate-200/90'
+      }`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100"
+          <button
+            type="button"
+            onClick={() => onViewProfile?.(post.author_id, post.author)}
+            aria-label={`View ${authorName}'s profile`}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-xs font-semibold text-indigo-700 ring-1 ring-indigo-100 transition hover:bg-indigo-100"
           >
             {initials || 'CR'}
-          </div>
+          </button>
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-slate-900">
+            <button
+              type="button"
+              onClick={() => onViewProfile?.(post.author_id, post.author)}
+              className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 transition hover:text-indigo-600"
+            >
               {authorName}
-            </p>
+            </button>
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
-              {authorHandle && <span className="truncate">{authorHandle}</span>}
+              {authorHandle && (
+                <button
+                  type="button"
+                  onClick={() => onViewProfile?.(post.author_id, post.author)}
+                  className="truncate transition hover:text-indigo-600"
+                >
+                  {authorHandle}
+                </button>
+              )}
               {authorHandle && timeLabel && <span aria-hidden="true">&middot;</span>}
               {timeLabel && <span>{timeLabel}</span>}
             </div>
@@ -231,6 +243,7 @@ export default function PostCard({
           errorMessage={handshakeError}
           onSendHandshake={onSendHandshake}
           onUpdateHandshakeState={onUpdateHandshakeState}
+          onViewProfile={onViewProfile}
         />
       )}
 
@@ -318,8 +331,10 @@ export default function PostCard({
         <PostComments
           postId={post.id}
           currentUserId={currentUserId}
+          realtimeComments={realtimeComments}
           onCommentCountResolved={onCommentCountResolved}
           onCommentAdded={onCommentAdded}
+          onViewProfile={onViewProfile}
         />
       )}
     </article>
