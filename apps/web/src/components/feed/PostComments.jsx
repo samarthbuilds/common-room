@@ -247,7 +247,7 @@ export default function PostComments({
                         </>
                       )}
                     </div>
-                    <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-slate-700">
+                    <p className="mt-1 break-words whitespace-pre-line text-sm leading-relaxed text-slate-700">
                       {comment.body}
                     </p>
                   </li>

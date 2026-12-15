@@ -5,8 +5,10 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   User,
+  X,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { FEED_TABS } from '../components/feed/feedConstants'
@@ -17,9 +19,34 @@ import KarmaBadges from '../components/profile/KarmaBadges'
 import ProfileModal, {
   PROFILE_SELECT_FIELDS,
 } from '../components/profile/ProfileModal'
+import ToastBanner from '../components/ui/ToastBanner'
 
 const EMBEDDED_PROFILE_FIELDS =
   'id, full_name, handle, branch, grad_year, helper_karma, builder_karma, skills, github_url, contact_handle'
+
+function getPostSearchHaystack(post) {
+  const details = post.details && typeof post.details === 'object' ? post.details : {}
+  const postSkills = Array.isArray(details.skills_needed)
+    ? details.skills_needed
+    : typeof details.skills_needed === 'string'
+      ? [details.skills_needed]
+      : []
+  const authorSkills = Array.isArray(post.author?.skills) ? post.author.skills : []
+
+  return [
+    post.title,
+    post.body,
+    ...postSkills,
+    ...authorSkills,
+    details.roles_needed,
+    details.subject,
+    details.course,
+    details.topic,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase()
+}
 
 export default function CampusFeed({ session }) {
   const [profile, setProfile] = useState(null)
@@ -32,6 +59,7 @@ export default function CampusFeed({ session }) {
   const [busyHandshakeKeyByPost, setBusyHandshakeKeyByPost] = useState({})
   const [handshakeErrors, setHandshakeErrors] = useState({})
   const [activeCategory, setActiveCategory] = useState('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -41,11 +69,44 @@ export default function CampusFeed({ session }) {
   const [realtimeCommentsByPost, setRealtimeCommentsByPost] = useState({})
   const [realtimeNewPostIds, setRealtimeNewPostIds] = useState({})
   const [realtimeConnected, setRealtimeConnected] = useState(false)
+  const [toasts, setToasts] = useState([])
 
   const postsRef = useRef([])
   const knownCommentIdsRef = useRef(new Set())
+  const toastTimersRef = useRef(new Map())
 
   const userId = session?.user?.id
+
+  useEffect(() => {
+    const timers = toastTimersRef.current
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId)
+      }
+      timers.clear()
+    }
+  }, [])
+
+  const dismissToast = useCallback((toastId) => {
+    const timerId = toastTimersRef.current.get(toastId)
+    if (timerId) {
+      window.clearTimeout(timerId)
+      toastTimersRef.current.delete(toastId)
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== toastId))
+  }, [])
+
+  const showToast = useCallback(
+    (message, tone = 'success') => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone }])
+      const timerId = window.setTimeout(() => {
+        dismissToast(id)
+      }, 4000)
+      toastTimersRef.current.set(id, timerId)
+    },
+    [dismissToast]
+  )
 
   useEffect(() => {
     postsRef.current = posts
@@ -463,10 +524,17 @@ export default function CampusFeed({ session }) {
     return accepted
   }, [posts, handshakesByPost, userId])
 
+  const normalizedSearch = searchQuery.trim().toLowerCase()
+
   const filteredPosts = useMemo(() => {
-    if (activeCategory === 'all') return posts
-    return posts.filter((post) => post.category === activeCategory)
-  }, [posts, activeCategory])
+    return posts.filter((post) => {
+      const matchesCategory =
+        activeCategory === 'all' || post.category === activeCategory
+      if (!matchesCategory) return false
+      if (!normalizedSearch) return true
+      return getPostSearchHaystack(post).includes(normalizedSearch)
+    })
+  }, [posts, activeCategory, normalizedSearch])
 
   const activeTabLabel =
     FEED_TABS.find((tab) => tab.id === activeCategory)?.label || 'All'
@@ -501,6 +569,7 @@ export default function CampusFeed({ session }) {
       setActiveCategory(createdPost.category)
     }
     setComposerOpen(false)
+    showToast('Post published to your campus feed.')
   }
 
   const handleCommentCountResolved = useCallback((postId, count, commentIds) => {
@@ -579,7 +648,8 @@ export default function CampusFeed({ session }) {
       }
       return nextMap
     })
-  }, [])
+    showToast('Profile saved.')
+  }, [showToast])
 
   async function handleVote(postId, clickedValue) {
     if (!userId || votingPostIds[postId]) return
@@ -702,6 +772,7 @@ export default function CampusFeed({ session }) {
         ...prev,
         [postId]: [...(prev[postId] || []), data],
       }))
+      showToast('Handshake sent! Contact info unlocks once accepted.')
       return true
     } catch {
       setHandshakeErrors((prev) => ({
@@ -747,6 +818,12 @@ export default function CampusFeed({ session }) {
           item.id === handshake.id ? { ...item, state: nextState } : item
         ),
       }))
+
+      if (nextState === 'accepted') {
+        showToast('Handshake accepted — contact details unlocked.')
+      } else if (nextState === 'declined') {
+        showToast('Handshake declined.', 'info')
+      }
 
       if (nextState === 'accepted' && post.status !== 'matched') {
         const { error: postStatusError } = await supabase
@@ -850,6 +927,7 @@ export default function CampusFeed({ session }) {
               prev ? { ...prev, [karmaField]: nextKarma } : prev
             )
           }
+          showToast('Marked completed! +1 Karma awarded.')
         }
       }
     } catch {
@@ -869,16 +947,16 @@ export default function CampusFeed({ session }) {
   const campusName = profile?.campus?.name || 'Campus Feed'
 
   return (
-    <div className="min-h-dvh bg-slate-50 text-slate-900">
+    <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900">
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs shadow-indigo-600/20">
-              <GraduationCap className="h-5 w-5" aria-hidden="true" />
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-3.5 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs shadow-indigo-600/20 sm:h-9 sm:w-9">
+              <GraduationCap className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-base font-bold tracking-tight text-slate-900">
+                <span className="truncate text-sm font-bold tracking-tight text-slate-900 sm:text-base">
                   CommonRoom
                 </span>
                 <span className="hidden items-center gap-1 rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700 sm:inline-flex">
@@ -889,7 +967,7 @@ export default function CampusFeed({ session }) {
               <button
                 type="button"
                 onClick={() => handleViewProfile(userId, profile)}
-                className="block truncate text-left text-xs text-slate-500 transition hover:text-indigo-600"
+                className="block max-w-full truncate text-left text-[11px] text-slate-500 transition hover:text-indigo-600 sm:text-xs"
               >
                 {profile?.handle
                   ? `@${profile.handle}`
@@ -898,7 +976,7 @@ export default function CampusFeed({ session }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => handleViewProfile(userId, profile)}
@@ -914,7 +992,7 @@ export default function CampusFeed({ session }) {
               type="button"
               onClick={() => setComposerOpen(true)}
               disabled={loading || !profile?.campus_id}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-xs shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:px-3.5 sm:text-sm"
+              className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-2 text-xs font-semibold text-white shadow-xs shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 sm:gap-1.5 sm:px-3.5 sm:text-sm"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>New Post</span>
@@ -984,7 +1062,7 @@ export default function CampusFeed({ session }) {
 
         <nav
           aria-label="Feed categories"
-          className="mb-5 -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"
+          className="mb-3 -mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0"
         >
           <div
             role="tablist"
@@ -1000,7 +1078,7 @@ export default function CampusFeed({ session }) {
                   role="tab"
                   aria-selected={isSelected}
                   onClick={() => setActiveCategory(tab.id)}
-                  className={`whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition sm:text-sm ${
+                  className={`flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold transition sm:flex-none sm:px-3.5 sm:text-sm ${
                     isSelected
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1012,6 +1090,43 @@ export default function CampusFeed({ session }) {
             })}
           </div>
         </nav>
+
+        <div className="mb-5">
+          <label htmlFor="feed-search" className="sr-only">
+            Search posts by title, body, or skill tags
+          </label>
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-3.5 h-4 w-4 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              id="feed-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search posts by title, body, or skills (e.g. React, OS, charger)…"
+              className="w-full rounded-2xl border border-slate-200/90 bg-white py-2.5 pr-10 pl-10 text-sm text-slate-900 shadow-2xs placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {normalizedSearch && !loading && (
+            <p className="mt-1.5 px-1 text-xs text-slate-500">
+              Showing {filteredPosts.length}{' '}
+              {filteredPosts.length === 1 ? 'post' : 'posts'} matching &ldquo;
+              {searchQuery.trim()}&rdquo;
+            </p>
+          )}
+        </div>
 
         {errorMessage && (
           <div
@@ -1032,30 +1147,51 @@ export default function CampusFeed({ session }) {
         {loading ? (
           <PostSkeleton count={3} />
         ) : filteredPosts.length === 0 ? (
-          <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center shadow-2xs">
+          <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-10 text-center shadow-2xs sm:px-6 sm:py-12">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
-              <Inbox className="h-6 w-6" aria-hidden="true" />
+              {normalizedSearch ? (
+                <Search className="h-6 w-6" aria-hidden="true" />
+              ) : (
+                <Inbox className="h-6 w-6" aria-hidden="true" />
+              )}
             </div>
             <h2 className="mt-4 text-base font-semibold text-slate-900 sm:text-lg">
-              {activeCategory === 'all'
-                ? 'No posts on your campus feed yet'
-                : `No ${activeTabLabel} posts yet`}
+              {normalizedSearch
+                ? `No matching posts for "${searchQuery.trim()}"`
+                : activeCategory === 'all'
+                  ? 'No posts on your campus feed yet'
+                  : `No ${activeTabLabel} posts yet`}
             </h2>
             <p className="mx-auto mt-1.5 max-w-sm text-sm text-slate-600">
-              {activeCategory === 'all'
-                ? 'Be the first to ask for a favor, recruit a hackathon squad, share notes, or start a discussion.'
-                : `Nothing has been posted in ${activeTabLabel} yet. Start the conversation for your campus.`}
+              {normalizedSearch
+                ? 'Try a different keyword, skill tag, or switch back to All categories.'
+                : activeCategory === 'all'
+                  ? 'Be the first to ask for a favor, recruit a hackathon squad, share notes, or start a discussion.'
+                  : `Nothing has been posted in ${activeTabLabel} yet. Start the conversation for your campus.`}
             </p>
-            <div className="mt-6">
-              <button
-                type="button"
-                onClick={() => setComposerOpen(true)}
-                disabled={!profile?.campus_id}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                New Post
-              </button>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              {normalizedSearch ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('')
+                    setActiveCategory('all')
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Clear Search &amp; Filters
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(true)}
+                  disabled={!profile?.campus_id}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-600/20 transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  New Post
+                </button>
+              )}
             </div>
           </section>
         ) : (
@@ -1107,6 +1243,8 @@ export default function CampusFeed({ session }) {
           onProfileUpdated={handleProfileUpdated}
         />
       )}
+
+      <ToastBanner toasts={toasts} onDismiss={dismissToast} />
     </div>
   )
 }

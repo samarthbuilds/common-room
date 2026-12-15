@@ -237,7 +237,7 @@ export default function ProfileModal({
         }
       }}
     >
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-5 shadow-xl sm:rounded-2xl sm:p-6">
+      <div className="max-h-[92dvh] w-full max-w-lg overflow-x-hidden overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl sm:p-6">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-sm font-bold text-indigo-700 ring-1 ring-indigo-100">
@@ -555,18 +555,18 @@ export default function ProfileModal({
 
                   {canRevealContact ? (
                     <div className="mt-3 space-y-2.5 text-sm">
-                      <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-slate-600">
                           <MessageCircle className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
                           Contact Handle
                         </span>
-                        <span className="truncate text-xs font-semibold text-slate-900">
+                        <span className="min-w-0 break-all text-xs font-semibold text-slate-900">
                           {revealedContactHandle || 'Not added yet'}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-slate-600">
                           <GitBranch className="h-3.5 w-3.5 text-slate-700" aria-hidden="true" />
                           GitHub
                         </span>
@@ -575,9 +575,9 @@ export default function ProfileModal({
                             href={safeGithubUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 truncate text-xs font-semibold text-indigo-600 hover:underline"
+                            className="inline-flex min-w-0 max-w-full items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline"
                           >
-                            <span>{safeGithubUrl.replace(/^https?:\/\//, '')}</span>
+                            <span className="truncate">{safeGithubUrl.replace(/^https?:\/\//, '')}</span>
                             <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                           </a>
                         ) : (

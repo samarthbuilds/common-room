@@ -43,9 +43,9 @@ function AcceptedContactReveal({ person, title }) {
       {contactHandle || safeGithubUrl ? (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-slate-700">
           {contactHandle && (
-            <span className="inline-flex items-center gap-1.5">
-              <MessageCircle className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-              <span className="font-medium text-slate-900">{contactHandle}</span>
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <MessageCircle className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+              <span className="truncate font-medium text-slate-900">{contactHandle}</span>
             </span>
           )}
           {safeGithubUrl && (
@@ -53,11 +53,11 @@ function AcceptedContactReveal({ person, title }) {
               href={safeGithubUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 font-medium text-indigo-700 hover:underline"
             >
-              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{safeGithubUrl.replace(/^https?:\/\//, '')}</span>
-              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              <GitBranch className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{safeGithubUrl.replace(/^https?:\/\//, '')}</span>
+              <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
             </a>
           )}
         </div>
@@ -124,7 +124,7 @@ export default function PostHandshakes({
             </div>
 
             {myHandshake.note && (
-              <p className="text-xs leading-relaxed text-slate-600">
+              <p className="break-words text-xs leading-relaxed text-slate-600">
                 &ldquo;{myHandshake.note}&rdquo;
               </p>
             )}
@@ -325,7 +325,7 @@ export default function PostHandshakes({
                 </div>
 
                 {handshake.note && (
-                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                  <p className="mt-2 break-words text-xs leading-relaxed text-slate-600">
                     &ldquo;{handshake.note}&rdquo;
                   </p>
                 )}

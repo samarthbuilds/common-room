@@ -167,8 +167,8 @@ export default function PostCard({
           : 'border-slate-200/90'
       }`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button
             type="button"
             onClick={() => onViewProfile?.(post.author_id, post.author)}
@@ -222,12 +222,12 @@ export default function PostCard({
         </div>
       </div>
 
-      <h2 className="mt-3 text-base font-semibold leading-snug text-slate-900 sm:text-lg">
+      <h2 className="mt-3 break-words text-base font-semibold leading-snug text-slate-900 sm:text-lg">
         {post.title}
       </h2>
 
       {post.body && (
-        <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+        <p className="mt-1.5 break-words whitespace-pre-line text-sm leading-relaxed text-slate-600">
           {post.body}
         </p>
       )}
